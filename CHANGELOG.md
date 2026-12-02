@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-02)
+
+Requires dyna-zarr 0.2.0, with its Rust write engine, and TensorStore 0.1.86. Plates of
+many small images are written much faster, and several images of a plate can be written
+at once.
 
 ### Added
 
@@ -13,6 +17,17 @@
 
 ### Changed
 
+- **dyna-zarr 0.2.0 or newer is required** (`dyna-zarr>=0.2.0,<0.3`, was `>=0.1.3,<0.2`).
+  dyna-zarr 0.2.0 installs its Rust write engine (`dyna-zarr-core`) as a required
+  dependency; wheels exist for Linux (x86_64, aarch64), macOS (arm64, x86_64) and Windows
+  (x64). Two of its changes reach ozp's writes: `max_threads` now bounds TensorStore's
+  own thread pools too, and a level that cannot be written within `memory_budget_mb`
+  raises `MemoryBudgetError` instead of warning and going over the budget.
+- A pyramid written in several passes holds the caller's `memory_budget_mb` as a limit
+  for the first pass only. The later passes get ozp's own, lower budget (the caller's
+  minus the memory the earlier passes kept). With dyna-zarr 0.2.0, a later pass that
+  cannot fit that budget would raise `MemoryBudgetError` after the first levels are
+  written; it now warns and writes with dyna's smallest pass instead.
 - Faster writes of many small images: a pyramid's group metadata is written in one update
   instead of one per key (six rewrites of `zarr.json` per image before); the OME-XML of a
   local image is written as a file without opening the group through zarr; coroutines run
