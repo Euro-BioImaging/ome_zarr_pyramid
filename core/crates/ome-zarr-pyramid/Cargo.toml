@@ -14,6 +14,7 @@ zarrs = { version = "0.23", features = ["zlib"] }
 zarrs_zip = "0.5"
 serde_json = "1"
 # dyna-zarr's crates: ozp depends on dyna, never the reverse. From dyna's repository,
-# pinned to a commit of its main (DR7 merged, PR #26), until they are published.
-dyna-zarr-transforms = { git = "https://github.com/bugraoezdemir/dyna_zarr", rev = "8699f9b34a5bee5e550e7c436b65cf9de6aa99f7" }
-dyna-zarr-arrays = { git = "https://github.com/bugraoezdemir/dyna_zarr", rev = "8699f9b34a5bee5e550e7c436b65cf9de6aa99f7" }
+# pinned to a commit of its main until they are published: the merge of dyna PR #39
+# (Out::write for sources outside dyna), the commit microgate and micro-glancer pin too.
+dyna-zarr-transforms = { git = "https://github.com/bugraoezdemir/dyna_zarr", rev = "0092730a371b1828fc55cd05d68d490fa918c669" }
+dyna-zarr-arrays = { git = "https://github.com/bugraoezdemir/dyna_zarr", rev = "0092730a371b1828fc55cd05d68d490fa918c669" }
