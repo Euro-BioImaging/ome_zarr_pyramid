@@ -1,145 +1,12 @@
 //! An OME-Zarr image: where it is, its version, its multiscales and each level's matrix.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::Path;
 
 use dyna_zarr_arrays::ZarrArray;
 use dyna_zarr_transforms::{Matrix, Transformation};
 use serde_json::{Map, Value};
-use zarrs::filesystem::FilesystemStore;
-use zarrs::storage::{ReadableStorage, StoreKey};
-use zarrs_zip::ZipStorageAdapter;
 
-use crate::{OmeError, READ_VERSIONS};
-
-/// Where an image (or any Zarr node) is: a local folder, or a path inside a finished zip.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Location {
-    Folder(PathBuf),
-    Zip { zip: PathBuf, inner: String },
-}
-
-impl Location {
-    /// The node at `rel` (a path with `/`) below this one.
-    pub fn child(&self, rel: &str) -> Location {
-        let rel = rel.trim_matches('/');
-        match self {
-            Location::Folder(p) => {
-                let mut q = p.clone();
-                for part in rel.split('/').filter(|s| !s.is_empty()) {
-                    q.push(part);
-                }
-                Location::Folder(q)
-            }
-            Location::Zip { zip, inner } => {
-                let inner = inner.trim_matches('/');
-                let joined = match (inner.is_empty(), rel.is_empty()) {
-                    (true, _) => rel.to_string(),
-                    (false, true) => inner.to_string(),
-                    (false, false) => format!("{inner}/{rel}"),
-                };
-                Location::Zip {
-                    zip: zip.clone(),
-                    inner: joined,
-                }
-            }
-        }
-    }
-
-    /// How errors name it.
-    pub fn label(&self) -> String {
-        match self {
-            Location::Folder(p) => p.display().to_string(),
-            Location::Zip { zip, inner } => format!("{}::{inner}", zip.display()),
-        }
-    }
-
-    /// The array stored here, opened by the arrays crate.
-    pub fn open_array(&self) -> Result<ZarrArray, OmeError> {
-        match self {
-            Location::Folder(p) => ZarrArray::open(p),
-            Location::Zip { zip, inner } => ZarrArray::open_zip(zip, inner),
-        }
-        .map_err(|e| OmeError::new(e.message))
-    }
-
-    /// The store and the key prefix of this node in it.
-    fn storage(&self) -> Result<(ReadableStorage, String), OmeError> {
-        match self {
-            Location::Folder(p) => {
-                let store = FilesystemStore::new(p)
-                    .map_err(|e| OmeError::new(format!("cannot open {}: {e}", p.display())))?;
-                Ok((Arc::new(store), String::new()))
-            }
-            Location::Zip { zip, inner } => {
-                let dir = zip
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or(Path::new("."));
-                let name = zip
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .ok_or_else(|| OmeError::new(format!("{}: not a file name", zip.display())))?;
-                let store = FilesystemStore::new(dir)
-                    .map_err(|e| OmeError::new(format!("cannot open {}: {e}", dir.display())))?;
-                let key = StoreKey::new(name)
-                    .map_err(|e| OmeError::new(format!("{}: {e}", zip.display())))?;
-                let adapter = ZipStorageAdapter::new(Arc::new(store), key).map_err(|e| {
-                    OmeError::new(format!(
-                        "{} is not a zip zarrs can read: {e}",
-                        zip.display()
-                    ))
-                })?;
-                let inner = inner.trim_matches('/');
-                let prefix = if inner.is_empty() {
-                    String::new()
-                } else {
-                    format!("{inner}/")
-                };
-                Ok((Arc::new(adapter), prefix))
-            }
-        }
-    }
-
-    /// The JSON document stored under `name` in this node (`zarr.json`, `.zattrs`), if
-    /// any.
-    fn json(&self, name: &str) -> Result<Option<Value>, OmeError> {
-        let (storage, prefix) = self.storage()?;
-        let key = StoreKey::new(format!("{prefix}{name}"))
-            .map_err(|e| OmeError::new(format!("{}: {e}", self.label())))?;
-        let bytes = storage
-            .get(&key)
-            .map_err(|e| OmeError::new(format!("{}: reading {name}: {e}", self.label())))?;
-        match bytes {
-            None => Ok(None),
-            Some(b) => serde_json::from_slice(&b)
-                .map(Some)
-                .map_err(|e| OmeError::new(format!("{}: {name} is not JSON: {e}", self.label()))),
-        }
-    }
-
-    /// The node's attributes: `zarr.json`'s `attributes` (Zarr v3) or `.zattrs` (v2).
-    pub fn attributes(&self) -> Result<Map<String, Value>, OmeError> {
-        if let Some(doc) = self.json("zarr.json")? {
-            return Ok(doc
-                .get("attributes")
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default());
-        }
-        match self.json(".zattrs")? {
-            Some(Value::Object(m)) => Ok(m),
-            Some(other) => Err(OmeError::new(format!(
-                "{}: .zattrs is not an object: {other}",
-                self.label()
-            ))),
-            None => Err(OmeError::new(format!(
-                "{}: no zarr.json or .zattrs: not a Zarr group",
-                self.label()
-            ))),
-        }
-    }
-}
+use crate::{Location, OmeError, Omero, READ_VERSIONS};
 
 /// An axis as read: its name, its NGFF type and unit when given.
 #[derive(Debug, Clone, PartialEq)]
@@ -489,6 +356,19 @@ impl Image {
         })
     }
 
+    /// The `omero` block, read (see [`Omero`]); None when the image has none.
+    pub fn omero_info(&self) -> Option<Omero> {
+        self.omero.as_ref().map(Omero::from_json)
+    }
+
+    /// What level `level` of multiscale `ms` decodes at once (see
+    /// [`Location::decode_unit`]).
+    pub fn level_unit(&self, ms: usize, level: usize) -> Option<Vec<u64>> {
+        let m = self.multiscales.get(ms)?;
+        let l = m.levels.get(level)?;
+        self.location.child(&l.path).decode_unit(m.axes.len())
+    }
+
     /// Level `level` of multiscale `ms`, opened as an engine array.
     pub fn level_array(&self, ms: usize, level: usize) -> Result<ZarrArray, OmeError> {
         let m = self
@@ -596,6 +476,7 @@ impl Image {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::path::PathBuf;
 
     fn loc() -> Location {
         Location::Folder(PathBuf::from("test"))
@@ -726,36 +607,5 @@ mod tests {
             "datasets": [{"path": "0", "coordinateTransformations": [{"type": "displacements",
                 "path": "d", "output": {"name": "a"}}]}]}]}}));
         assert!(Image::from_attributes(loc(), &carried).is_err());
-    }
-
-    #[test]
-    fn child_locations() {
-        let f = Location::Folder(PathBuf::from("a"));
-        assert_eq!(
-            f.child("labels/cells/0"),
-            Location::Folder(PathBuf::from("a").join("labels").join("cells").join("0"))
-        );
-        let z = Location::Zip {
-            zip: PathBuf::from("x.zip"),
-            inner: "".into(),
-        };
-        assert_eq!(
-            z.child("0"),
-            Location::Zip {
-                zip: PathBuf::from("x.zip"),
-                inner: "0".into()
-            }
-        );
-        let z = Location::Zip {
-            zip: PathBuf::from("x.zip"),
-            inner: "img/".into(),
-        };
-        assert_eq!(
-            z.child("/0"),
-            Location::Zip {
-                zip: PathBuf::from("x.zip"),
-                inner: "img/0".into()
-            }
-        );
     }
 }
