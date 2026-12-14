@@ -1,8 +1,10 @@
 //! ome_zarr_pyramid (ozp) in Rust, starting with what WP15's task DR9 needs: an image's
 //! multiscales and their coordinate transformations, each level placed in world space as
 //! one matrix from array index to world coordinates, and its levels opened as dyna-zarr
-//! engine arrays. micro-viewer reads its data through this crate. Labels, plates and
-//! collections come next; writing later.
+//! engine arrays. micro-viewer reads its data through this crate. Beside the image: its
+//! `omero` block, its label images, plates and wells, bioformats2raw collections, NGFF
+//! 0.6 scenes (where an image sits among its neighbours) and a store's navigation tree.
+//! Writing comes later.
 //!
 //! The rules follow ome_zarr_pyramid (ozp), so both read the same files the same way:
 //!
@@ -20,8 +22,18 @@
 //! - No half-pixel shift for any version: the numbers are used as stored.
 
 mod image;
+mod location;
+mod node;
+mod omero;
+mod plate;
+mod scene;
 
-pub use image::{Axis, CoordinateSystem, Image, Level, Location, Multiscale};
+pub use image::{Axis, CoordinateSystem, Image, Level, Multiscale};
+pub use location::{ngff, Location};
+pub use node::{labels, members, series, tree, NodeKind};
+pub use omero::{Channel, Omero, Window};
+pub use plate::{well_fields, Acquisition, Field, Plate, Well};
+pub use scene::{placement, Scene};
 
 /// This crate's version, for the bindings' build information.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
