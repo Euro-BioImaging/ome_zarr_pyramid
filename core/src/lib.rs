@@ -1,7 +1,7 @@
 //! ome_zarr_pyramid in Rust, shipped as the package `ome-zarr-pyramid-core` (Python module
 //! `ome_zarr_pyramid_core`). The work lives in the crate `ome-zarr-pyramid`, which knows
 //! nothing about Python; this crate only binds it, so ozp's tests can compare both on the
-//! same files.
+//! same files (reads, and metadata edits).
 
 use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
@@ -47,6 +47,22 @@ fn read_image_zip(py: Python<'_>, zip: PathBuf, inner: &str, arrays: bool) -> Py
     })
 }
 
+/// Edit the metadata of the OME-Zarr in the local folder `path` in place: an image, or
+/// every field of a plate (the crate's `edit::edit_store`). `edit` is a JSON object as
+/// ozp's Python `IO().update_metadata` takes its arguments: `scales`, `units`,
+/// `channels`, `windows`, `ome_xml`. Returns the warnings, one a string. The GIL is
+/// released.
+#[pyfunction]
+fn edit_store(py: Python<'_>, path: PathBuf, edit: &str) -> PyResult<Vec<String>> {
+    let spec: serde_json::Value =
+        serde_json::from_str(edit).map_err(|e| OmeError::new_err(format!("the edit: {e}")))?;
+    let edit = ozp::edit::Edit::from_json(&spec).map_err(err)?;
+    py.detach(|| {
+        let done = ozp::edit::edit_store(&ozp::Location::of(&path), &edit).map_err(err)?;
+        Ok(done.into_iter().flat_map(|d| d.warnings).collect())
+    })
+}
+
 #[pymodule]
 fn ome_zarr_pyramid_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
@@ -55,5 +71,6 @@ fn ome_zarr_pyramid_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("OmeError", m.py().get_type::<OmeError>())?;
     m.add_function(wrap_pyfunction!(read_image, m)?)?;
     m.add_function(wrap_pyfunction!(read_image_zip, m)?)?;
+    m.add_function(wrap_pyfunction!(edit_store, m)?)?;
     Ok(())
 }
