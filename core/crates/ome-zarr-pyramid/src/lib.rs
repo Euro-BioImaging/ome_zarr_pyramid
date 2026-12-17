@@ -4,7 +4,8 @@
 //! engine arrays. micro-viewer reads its data through this crate. Beside the image: its
 //! `omero` block, its label images, plates and wells, bioformats2raw collections, NGFF
 //! 0.6 scenes (where an image sits among its neighbours) and a store's navigation tree.
-//! Writing comes later.
+//! Writing: an image's metadata edited in place (`edit`); writing whole images comes
+//! later.
 //!
 //! The rules follow ome_zarr_pyramid (ozp), so both read the same files the same way:
 //!
@@ -21,6 +22,7 @@
 //!   kept as read (`edges`) with the other systems.
 //! - No half-pixel shift for any version: the numbers are used as stored.
 
+pub mod edit;
 mod image;
 mod location;
 mod node;

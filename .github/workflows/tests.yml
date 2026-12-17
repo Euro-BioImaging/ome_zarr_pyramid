@@ -113,7 +113,7 @@ jobs:
           python -m pip install -e ".[dev]"
 
       - name: Parity with ozp
-        run: python -m pytest tests/test_rust_core_parity.py -v -o addopts=""
+        run: python -m pytest tests/test_rust_core_parity.py tests/test_rust_edit_parity.py -v -o addopts=""
 
   install-check:
     # Builds the wheel, installs it into a CLEAN venv from OUTSIDE the repo, and runs the
